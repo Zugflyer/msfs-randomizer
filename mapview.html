@@ -172,7 +172,9 @@ const PALETTE = ['#f85149','#d29922','#58a6ff','#3fb950','#a78bfa','#ec6547','#7
 // ═══ Init Map ═══
 function initMap() {
   mapObj = L.map('map', { zoomControl: true, attributionControl: false }).setView([30, 0], 2);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=cb1_2jh4_1_80614381a365cf8e9fe57522', { maxZoom: 18 }).addTo(mapObj);
+  // the same CARTO tiles (and key) as the maps in the main page
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png?key=cb1_2jh4_1_80614381a365cf8e9fe57522', { subdomains: 'abcd', maxZoom: 18, attribution: '© OpenStreetMap © CARTO' }).addTo(mapObj);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png?key=cb1_2jh4_1_80614381a365cf8e9fe57522', { subdomains: 'abcd', maxZoom: 18 }).addTo(mapObj);
 }
 
 // ═══ File Handling ═══
