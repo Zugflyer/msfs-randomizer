@@ -3197,9 +3197,10 @@ function airlineLogoHtml(icao) {
   const code = (icao || '').toUpperCase().trim();
   if (!code) return '';
 
-  // Special surface-mode icons
+  // Special surface-mode icons: from your folder "Airline Logos" (SHIP.png / ROAD.png) first, then the cloud,
+  // then the pictures in this site's logos folder (logos/Ship.png, logos/ROAD.png — the truck)
   if (code === 'SHIP') {
-    const url = _supabaseLogos['SHIP'] || 'https://zugflyer.github.io/msfs-randomizer/logos/Ship.png';
+    const url = localLogoUrlFor('SHIP') || _supabaseLogos['SHIP'] || 'https://zugflyer.github.io/msfs-randomizer/logos/Ship.png';
     return '<div style="display:inline-flex;align-items:center;justify-content:center;'
       + 'width:100%;height:100%;border-radius:3px;overflow:hidden;background:#fff;padding:2px 4px;" data-lgw="SHIP" title="Double-click to replace logo" ondblclick="triggerLogoUpload(\'SHIP\')" oncontextmenu="event.preventDefault();triggerLogoUpload(\'SHIP\');return false;">'
       + '<img src="' + url + '" style="max-width:100%;max-height:28px;object-fit:contain;" alt="SHIP">'
@@ -3207,7 +3208,7 @@ function airlineLogoHtml(icao) {
   }
 
   if (code === 'ROAD') {
-    const url = _supabaseLogos['ROAD'] || 'https://zugflyer.github.io/msfs-randomizer/logos/Road.png';
+    const url = localLogoUrlFor('ROAD') || _supabaseLogos['ROAD'] || 'https://zugflyer.github.io/msfs-randomizer/logos/ROAD.png';
     return '<div style="display:inline-flex;align-items:center;justify-content:center;'
       + 'width:100%;height:100%;border-radius:3px;overflow:hidden;background:#fff;padding:2px 4px;" data-lgw="ROAD" title="Double-click to replace logo" ondblclick="triggerLogoUpload(\'ROAD\')" oncontextmenu="event.preventDefault();triggerLogoUpload(\'ROAD\');return false;">'
       + '<img src="' + url + '" style="max-width:100%;max-height:28px;object-fit:contain;" alt="ROAD">'
@@ -5410,7 +5411,7 @@ function getLogoUrl(code) {
   // your folder "Airline Logos" first, then the cloud logos (Supabase), then the ones on GitHub
   const loc = localLogoUrlFor(code); if (loc) return loc;
   if (_supabaseLogos[code]) return _supabaseLogos[code];
-  return 'https://zugflyer.github.io/msfs-randomizer/logos/' + code + '.png';
+  return 'https://zugflyer.github.io/msfs-randomizer/logos/' + (({ SHIP: 'Ship' })[code] || code) + '.png';
 }
 
 async function uploadLogoToGitHub(icaoCode, file) {
