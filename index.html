@@ -761,12 +761,12 @@ if(q==='1'||(q!=='0'&&s!=='0'&&phone))document.documentElement.classList.add('m'
               autocomplete="off">
             <div id="cat-add-suggest" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:500;background:var(--surf);border:1px solid var(--bdr2);border-radius:var(--r);max-height:200px;overflow-y:auto;margin-top:2px;box-shadow:0 4px 16px rgba(0,0,0,.5);"></div>
           </div>
-          <input id="in-freetext" placeholder="New routing entry…" style="display:none;width:200px;font-size:12px;padding:6px 10px;border-radius:var(--r);border:1px solid #fff;background:var(--bg);color:var(--txt);font-family:var(--ff);"
+          <input id="in-freetext" placeholder="New routing, e.g. LSZH-VHHH-RJTT" style="display:none;width:250px;font-size:12px;padding:6px 10px;border-radius:var(--r);border:1px solid #fff;background:var(--bg);color:var(--txt);font-family:var(--ff);"
             onkeydown="if(event.key==='Enter'){event.preventDefault();addCatItemManual();}" autocomplete="off">
           <input id="in-diff" placeholder="Diff (***)" style="width:70px;display:none;font-size:12px;padding:6px 10px;border-radius:var(--r);border:1px solid #fff;background:var(--bg);color:var(--txt);">
           <button class="btn-toolbar-purple" onclick="addCatItemManual()" style="display:flex;align-items:center;gap:4px;padding:6px 12px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-            Add airport
+            <span id="cat-add-lbl">Add airport</span>
           </button>
         </div>
       </div>
@@ -1724,6 +1724,21 @@ async function saveCategory(cat) {
   }
 }
 
+// Categories made with "Create new category" (airport or routing): their name and type live in
+// the cloud row __custom_cats__ ([{id, name, type}]), so a routing category comes back after a
+// reload too, even while it is still empty, and keeps the name as it was typed.
+const CUSTOM_CATS_ROW = '__custom_cats__';
+async function catMetaUpdate(fn) {
+  try {
+    const { data } = await sb.from('categories').select('items').eq('name', CUSTOM_CATS_ROW).maybeSingle();
+    const list = fn((data && Array.isArray(data.items)) ? data.items : []);
+    const { error } = await sb.from('categories').upsert({ name: CUSTOM_CATS_ROW, items: list }, { onConflict: 'name' });
+    if (error) throw error;
+  } catch (e) { console.warn('Custom category list:', e); }
+}
+function catMetaAdd(cat) { return catMetaUpdate(l => l.filter(x => x && x.id !== cat.id).concat([{ id: cat.id, name: cat.name, type: cat.type }])); }
+function catMetaRemove(id) { return catMetaUpdate(l => l.filter(x => x && x.id !== id)); }
+
 async function loadAllFromCloud() {
   setCloudStatus('Loading…', 'ing');
   try {
@@ -1767,7 +1782,14 @@ async function loadAllFromCloud() {
         }
       });
       
-      // Load custom themed categories from cloud
+      // Categories made with "Create new category" (listed with name and type)
+      (Array.isArray(byId[CUSTOM_CATS_ROW]) ? byId[CUSTOM_CATS_ROW] : []).forEach(m => {
+        if (!m || !m.id || CATEGORIES.some(c => c.id === m.id)) return;
+        CATEGORIES.push({ id: m.id, name: m.name || m.id, group: 'custom', colorIdx: CATEGORIES.length % 12,
+          type: m.type === 'text' ? 'text' : 'list-themed', items: Array.isArray(byId[m.id]) ? byId[m.id] : [] });
+      });
+
+      // Load custom themed categories from cloud (older ones, made before the list above existed)
       const existingIds = new Set(CATEGORIES.map(c => c.id));
       const deletedSet = new Set(deletedCats);
       data.forEach(row => {
@@ -2247,14 +2269,16 @@ function renderResults() {
     return `<div class="res-card" onclick="openInRoster('${cat.id}')" style="cursor:pointer;" title="Click to plan this flight"><div class="res-cat"><span class="res-dot" style="background:${col}"></span>${cat.name}</div>${inner}</div>`;
   }
 
-  // Get custom themed category IDs
+  // Get custom themed category IDs (row 2) and custom routing categories (row 1, after Routings)
   const customCatIds = CATEGORIES.filter(c => c.type === 'list-themed').map(c => c.id);
+  const customRoutingIds = CATEGORIES.filter(c => c.group === 'custom' && c.type === 'text').map(c => c.id);
 
   ROW_IDS.forEach((ids, i) => {
     const el = document.getElementById('row-r' + (i+1));
     if (!el) return;
     // For row 2 (index 1), append custom themed categories
     let rowIds = ids;
+    if (i === 0) rowIds = [...ids, ...customRoutingIds];
     if (i === 1) {
       rowIds = [...ids, ...customCatIds];
     }
@@ -2430,6 +2454,9 @@ async function deleteActiveCategory() {
       await sb.from('categories').upsert({ name: '__deleted_cats__', items: deletedList }, { onConflict: 'name' });
     }
     
+    // Made with "Create new category": off the list of custom categories
+    if (cat.group === 'custom') await catMetaRemove(catIdToDelete);
+
     // Delete category data from cloud
     const { error } = await sb.from('categories').delete().eq('name', catIdToDelete);
     if (error) throw error;
@@ -2452,20 +2479,128 @@ async function deleteActiveCategory() {
 // CUSTOM THEMED CATEGORIES
 // ═══════════════════════════════════════════════════════════
 let pendingCustomCatFile = null;
+let pendingCustomCatName = '';     // typed in the "New airport category" window, used once the Excel file is chosen
 
+function catEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function catIdFromName(name) { return String(name).toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_'); }
+function catNewNameError(name) {
+  if (!name) return 'Please enter a name.';
+  if (!catIdFromName(name).replace(/_/g, '')) return 'Use letters or digits in the name.';
+  const id = catIdFromName(name);
+  if (CATEGORIES.some(c => c.id === id || String(c.name).toLowerCase() === name.toLowerCase())) return 'A category with this name already exists.';
+  return '';
+}
+
+// Step 1: which kind of category
 function createCustomCategoryFlow() {
-  // Open file picker directly (must happen in user gesture context)
+  pendingCustomCatName = '';
+  const choice = (fn, icon, title, text) =>
+    `<button type="button" onclick="${fn}" onmouseenter="this.style.borderColor='var(--acc)'" onmouseleave="this.style.borderColor='var(--bdr2)'"
+      style="flex:1;text-align:left;padding:14px 16px;border-radius:10px;border:1px solid var(--bdr2);background:var(--surf2);color:var(--txt);cursor:pointer;font-family:var(--ff);">
+      <div style="font-size:14px;font-weight:700;color:#fff;margin-bottom:6px;">${icon} ${title}</div>
+      <div style="font-size:12px;color:var(--txt2);line-height:1.5;">${text}</div></button>`;
+  aitmModal('Create new category',
+    '<div style="font-size:12px;color:var(--txt2);margin-bottom:12px;">What should the new category hold?</div>'
+    + '<div style="display:flex;gap:12px;">'
+    + choice('catNewAirportDialog()', '✈', 'Airport category', 'Airports with a theme, e.g. car factories or team bases. You fill in an Excel template and import it.')
+    + choice('catNewRoutingDialog()', '⇄', 'Routing category', 'Routes such as LSZH-VHHH-RJTT, e.g. all your A35K routes. You type them in one by one.')
+    + '</div>');
+}
+
+// The columns the airport import reads (row 1 of the Excel file) — also the template and the help table
+const CAT_AP_COLS = [
+  ['Theme',    'Label shown with the airport on its result card, e.g. Factory, Headquarters, Museum.', 'optional'],
+  ['Location', '“Airport” (or leave empty) when you fill in ICAO, IATA or City. Or a place without its own airport, e.g. “Wolfsburg, Germany”: the nearest airport with an IATA code is taken.', 'optional'],
+  ['ICAO',     'ICAO code of the airport, e.g. LSZH — the most exact way.', 'one of ICAO / IATA / City, or a place in Location'],
+  ['IATA',     'IATA code, e.g. ZRH — used when ICAO is empty.', 'one of ICAO / IATA / City, or a place in Location'],
+  ['City',     'City of the airport, e.g. Zurich — used when ICAO and IATA are empty.', 'one of ICAO / IATA / City, or a place in Location'],
+  ['Country',  'Leave empty: it is filled in from the airport.', 'optional'],
+];
+
+// Step 2a: airport category — how to fill in the Excel file, the template, the name, then the file
+function catNewAirportDialog() {
+  const th = 'text-align:left;padding:5px 8px;border-bottom:1px solid var(--bdr2);color:var(--txt3);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em;';
+  const td = 'padding:6px 8px;border-bottom:1px solid var(--bdr);vertical-align:top;line-height:1.45;';
+  const rows = CAT_AP_COLS.map(c => `<tr><td style="${td}font-family:monospace;color:#fff;white-space:nowrap;">${c[0]}</td><td style="${td}">${c[1]}</td><td style="${td}color:var(--txt3);font-size:11px;">${c[2]}</td></tr>`).join('');
+  const card = aitmModal('New airport category',
+    `<div style="font-size:12px;color:var(--txt2);line-height:1.7;">
+      <b style="color:#fff;">1.</b> Download the Excel template. Fill in one row per airport on its first sheet “Airports” and keep the column names in row 1. The sheet “Help” shows examples.<br>
+      <b style="color:#fff;">2.</b> Type the name of the category below and choose the filled-in file. The airports are looked up in Data; IATA, City and Country are filled in automatically.</div>
+     <table style="border-collapse:collapse;font-size:12px;color:var(--txt2);margin:12px 0 8px;width:100%;"><thead><tr><th style="${th}">Column</th><th style="${th}">What to enter</th><th style="${th}">Needed</th></tr></thead><tbody>${rows}</tbody></table>
+     <div style="font-size:12px;color:var(--txt2);margin-bottom:12px;">Rows where no airport is found are skipped.</div>
+     <button type="button" onclick="catDownloadAirportTemplate()" style="font-size:12px;font-weight:600;padding:6px 14px;border-radius:6px;border:1px solid #3fb950;background:transparent;color:#3fb950;cursor:pointer;">⬇ Download Excel template</button>
+     <div style="margin-top:16px;font-size:11px;color:var(--txt3);text-transform:uppercase;letter-spacing:.06em;font-weight:600;margin-bottom:4px;">Name of the category</div>
+     <input id="cat-new-name" class="aitm-in" placeholder="e.g. Car factories" autocomplete="off" style="width:100%;box-sizing:border-box;">
+     <div id="cat-new-msg" style="font-size:11px;color:#f85149;margin-top:4px;min-height:14px;"></div>`,
+    [['Choose Excel file…', catNewAirportPick, false, null, 'enter']], true);
+  const inp = card.querySelector('#cat-new-name'); if (inp) inp.focus();
+}
+function catNewAirportPick() {
+  const inp = document.getElementById('cat-new-name'), msg = document.getElementById('cat-new-msg');
+  const name = (inp && inp.value || '').trim(), err = catNewNameError(name);
+  if (err) { if (msg) msg.textContent = err; if (inp) inp.focus(); return; }
+  pendingCustomCatName = name;
   const fileInput = document.getElementById('custom-cat-xlsx-input');
-  fileInput.value = ''; // Reset so same file can be selected again
-  fileInput.click();
+  fileInput.value = '';                 // the same file can be chosen again
+  fileInput.click();                    // still inside the click / Enter → Chrome opens the window
+  aitmCloseModal();
+}
+// The template: sheet "Airports" (row 1 = the columns, to fill in) and sheet "Help" (columns and examples)
+function catDownloadAirportTemplate() {
+  const cols = CAT_AP_COLS.map(c => c[0]);
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([cols]);
+  ws['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 9 }, { wch: 8 }, { wch: 18 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Airports');
+  const help = [['Column', 'What to enter', 'Needed']].concat(CAT_AP_COLS.map(c => [c[0], c[1].replace(/[“”]/g, '"'), c[2]]))
+    .concat([[], ['Examples'], cols.concat(['How it is read']),
+      ['Headquarters', 'Airport', 'LSZH', '', '', '', 'ICAO given → Zurich'],
+      ['Factory', 'Airport', '', 'TLS', '', '', 'IATA given → Toulouse-Blagnac'],
+      ['Factory', 'Airport', '', '', 'Everett', '', 'City given → an airport of that city'],
+      ['Museum', 'Wolfsburg, Germany', '', '', '', '', 'A place → the nearest airport with an IATA code'],
+      [], ['Only the first sheet ("Airports") is imported. Rows where no airport is found are skipped.']]);
+  const wh = XLSX.utils.aoa_to_sheet(help);
+  wh['!cols'] = [{ wch: 18 }, { wch: 60 }, { wch: 30 }, { wch: 8 }, { wch: 12 }, { wch: 10 }, { wch: 44 }];
+  XLSX.utils.book_append_sheet(wb, wh, 'Help');
+  XLSX.writeFile(wb, 'MSFS Manager - airport category template.xlsx');
+}
+
+// Step 2b: routing category — how routings are written, the name, then an empty category to type into
+function catNewRoutingDialog() {
+  const card = aitmModal('New routing category',
+    `<div style="font-size:12px;color:var(--txt2);line-height:1.7;">
+      <b style="color:#fff;">1.</b> Type the name of the category below and click Create. The new category opens in Data.<br>
+      <b style="color:#fff;">2.</b> Type a routing into the field “New routing, e.g. LSZH-VHHH-RJTT” (top right) and press Enter. One routing per entry.<br>
+      <b style="color:#fff;">3.</b> Write the airports as ICAO codes in flight order, joined with a dash:</div>
+     <div style="margin:8px 0 8px 18px;font-family:monospace;font-size:13px;color:#fff;line-height:1.7;">LSZH-VHHH<br>LSZH-VHHH-RJTT<br>Swiss A35K LSZH-VHHH</div>
+     <div style="font-size:12px;color:var(--txt2);line-height:1.6;">Text around the codes is fine (airline, aircraft, a note). “Show on map” draws the route through the codes it knows as airports and skips the rest. Next Flight draws one routing of the category at random, like the built-in Routings.</div>
+     <div style="margin-top:16px;font-size:11px;color:var(--txt3);text-transform:uppercase;letter-spacing:.06em;font-weight:600;margin-bottom:4px;">Name of the category</div>
+     <input id="cat-new-name" class="aitm-in" placeholder="e.g. A35K routes" autocomplete="off" style="width:100%;box-sizing:border-box;">
+     <div id="cat-new-msg" style="font-size:11px;color:#f85149;margin-top:4px;min-height:14px;"></div>`,
+    [['Create', catNewRoutingCreate, false, null, 'enter']]);
+  const inp = card.querySelector('#cat-new-name'); if (inp) inp.focus();
+}
+async function catNewRoutingCreate() {
+  const inp = document.getElementById('cat-new-name'), msg = document.getElementById('cat-new-msg');
+  const name = (inp && inp.value || '').trim(), err = catNewNameError(name);
+  if (err) { if (msg) msg.textContent = err; if (inp) inp.focus(); return; }
+  aitmCloseModal();
+  const newCat = { id: catIdFromName(name), name, group: 'custom', colorIdx: CATEGORIES.length % 12, type: 'text', items: [] };
+  CATEGORIES.push(newCat);
+  activeCatId = newCat.id;
+  renderCatView();
+  renderResults();
+  await saveCategory(newCat);
+  await catMetaAdd(newCat);
 }
 
 async function handleCustomCatXlsx(event) {
   const file = event.target.files[0];
   if (!file) { event.target.value = ''; return; }
   
-  // Now ask for name (after file is selected)
-  const name = prompt('Enter a name for the new category:');
+  // The name typed in the "New airport category" window (asked here only if there was none)
+  const name = pendingCustomCatName || prompt('Enter a name for the new category:');
+  pendingCustomCatName = '';
   if (!name || !name.trim()) { event.target.value = ''; return; }
   const catName = name.trim();
   
@@ -2606,6 +2741,7 @@ async function handleCustomCatXlsx(event) {
     
     CATEGORIES.push(newCat);
     await saveCategory(newCat);
+    await catMetaAdd(newCat);
     
     // Switch to new category
     activeCatId = catId;
@@ -2684,6 +2820,7 @@ function renderCatTable() {
   if (countEl) countEl.textContent = `${items.length} of ${cat.items.length}`;
   if (countEl2) countEl2.textContent = `${items.length} of ${cat.items.length}`;
 
+  const addLbl = document.getElementById('cat-add-lbl'); if (addLbl) addLbl.textContent = cat.type === 'text' ? 'Add routing' : 'Add airport';
   if (cat.type === 'text') {
     area.innerHTML = `<table class="data-tbl"><thead><tr>${sortHeader('entry','Entry')}<th></th></tr></thead><tbody>
       ${items.map((item, idx) => `<tr><td>${item.name}</td>
@@ -2735,10 +2872,10 @@ function renderCatTable() {
       }).join('')}
     </tbody></table>`;
     addRow.style.display = 'flex';
-    ['in-icao','in-diff'].forEach(id => document.getElementById(id).style.display='');
-    ['in-iata','in-airport','in-region2'].forEach(id => document.getElementById(id).style.display='none');
-    document.getElementById('in-city').placeholder = 'City (optional)';
-    document.getElementById('in-city').style.width = '130px';
+    // (in-icao / in-city etc. are gone from the page — the airport search replaced them)
+    ['in-icao','in-diff'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display=''; });
+    ['in-iata','in-airport','in-region2'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display='none'; });
+    const inCity = document.getElementById('in-city'); if (inCity) { inCity.placeholder = 'City (optional)'; inCity.style.width = '130px'; }
     const sw3 = document.getElementById('in-search-wrap'); if(sw3) sw3.style.display='';
     const ft3 = document.getElementById('in-freetext'); if(ft3) ft3.style.display='none';
   }
@@ -6498,6 +6635,17 @@ function catShowGates() {
 // ═══════════════════════════════════════════════════════════
 // SHOW CATEGORY ON MAP
 // ═══════════════════════════════════════════════════════════
+// The airports of a routing, in flight order: the words that are an airport's ICAO code in Data
+// ("Swiss A35K LSZH-VHHH-RJTT" → LSZH, VHHH, RJTT; "Swiss" and "A35K" are skipped). Codes written
+// in capitals count; if that finds fewer than two, lower-case codes are taken too ("lszh-vhhh").
+function routingAirports(text) {
+  const words = String(text || '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const known = list => list.filter(w => w.length >= 3 && schedByCode[w]);
+  let codes = known(words.filter(w => w === w.toUpperCase()));
+  if (codes.length < 2) codes = known(words.map(w => w.toUpperCase()));
+  return codes;
+}
+
 function showCategoryOnMap() {
   const cat = CATEGORIES.find(c => c.id === activeCatId);
   if (!cat || !cat.items || cat.items.length === 0) {
@@ -6509,10 +6657,8 @@ function showCategoryOnMap() {
   if (cat.type === 'text' || cat.id === 'routings') {
     // Parse all routings and let user select one, or show all if only one
     const routings = cat.items.map(item => {
-      const text = (item.text || item.name || '').toUpperCase();
-      // Extract all ICAO codes (4 alphanumeric characters starting with letter)
-      const icaos = text.match(/[A-Z][A-Z0-9]{3}/g) || [];
-      return { text: text, icaos: icaos };
+      const text = String(item.text || item.name || '');
+      return { text: text, icaos: routingAirports(text) };
     }).filter(r => r.icaos.length >= 2);
     
     if (routings.length === 0) {
