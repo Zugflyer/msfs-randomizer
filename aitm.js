@@ -3244,33 +3244,82 @@ async function aitmInstallManager(force) {
       }]], true);
     return;
   }
-  aitmModal('Installation Manager', '<div id="aitm-im" style="font-size:12px;color:var(--txt2);">Reading the folders …</div>', [], 'xl');
+  aitmModal('Installation Manager', '<div id="aitm-im" style="font-size:12px;color:var(--txt2);">Reading the folders … <span id="aitm-im-prog" style="color:var(--txt3);"></span></div>', [], 'xl');
   await aitmImScan();
+}
+// Reading the two folders never stops silently any more (25 Dec 2026): before, one file Chrome could not read
+// (e.g. while OneDrive uploads it) ended the reading without a word and the window kept saying "Reading the
+// folders …". Now a file or folder that cannot be read is skipped and named, a counter shows the progress,
+// a watchdog says which file Chrome is waiting for, and any other error is shown with "Try again".
+function aitmImProg(what, n) {
+  aitm.imStep = { t: Date.now(), what: what };
+  var el = document.getElementById('aitm-im-prog'); if (el && n != null) el.textContent = n;
+}
+function aitmImWatch(on) {
+  clearInterval(aitm.imWatchT); aitm.imWatchT = 0;
+  if (!on) return;
+  aitm.imWatchT = setInterval(function () {
+    var el = document.getElementById('aitm-im-prog'), st = aitm.imStep;
+    if (!el || !document.getElementById('aitm-im')) { aitmImWatch(false); return; }
+    var s = st ? Math.round((Date.now() - st.t) / 1000) : 0;
+    if (st && s >= 15) {
+      el.innerHTML = '<br><span style="color:#f0b400;">Chrome has been waiting ' + s + ' s for “' + aitmEsc(st.what) + '” — Windows or OneDrive does not hand it over (OneDrive may still be uploading or downloading it).</span>'
+        + ' <button class="aitm-imb t" onclick="aitmImWatch(false);aitmInstallManager()">Try again</button>';
+    }
+  }, 2000);
+}
+function aitmImError(e) {
+  aitmImWatch(false);
+  console.warn('Installation Manager', e);
+  var el = document.getElementById('aitm-im'); if (!el) return;
+  var name = e && e.name ? e.name : '', text = e && e.message ? e.message : String(e);
+  el.innerHTML = '<div style="color:#ff7b72;margin-bottom:6px;">The folders could not be read: ' + aitmEsc((name ? name + ' — ' : '') + text) + '</div>'
+    + '<div style="color:var(--txt3);margin-bottom:10px;line-height:1.6;">If OneDrive is just uploading or downloading files in these folders, wait a moment and try again. If Chrome no longer has access, choose the folders again.</div>'
+    + '<button class="aitm-imb t" onclick="aitmInstallManager()">Try again</button>'
+    + '<button class="aitm-imb" onclick="aitmKvSet(\'fpRoot\', null).then(function(){aitmInstallManager();})">Other folders…</button>';
+}
+async function aitmImScan(msg) {
+  var seq = aitm.imSeq = (aitm.imSeq || 0) + 1; // a reading still hanging from before never overwrites a newer one
+  aitmImWatch(true);
+  try { await aitmImRead(msg, seq); }
+  catch (e) { if (seq === aitm.imSeq) aitmImError(e); return; }
+  if (seq === aitm.imSeq) aitmImWatch(false);
 }
 var AITM_REMOVED = 'Removed BGLs';     // "Remove from BGL" keeps the file here as <name>.bgl.off — the simulator ignores it
 // rows: every flight plan (with its Aircraft_/Airports_ files) + every BGL of the Traffic folder without a flight plan
 // + every removed BGL without a flight plan
-async function aitmImScan(msg) {
+async function aitmImRead(msg, seq) {
   var fpRoot = await aitmKvGet('fpRoot'), out = await aitmKvGet('outFolder');
   if (!fpRoot || !out) return;
-  var plans = {};
+  var plans = {}, skipped = [], seen = 0;
   async function walk(d, path, depth) {
-    for await (var e of d.values()) {
-      if (e.kind === 'directory') { if (depth > 0 && !/^backups$/i.test(e.name)) await walk(e, path.concat([e.name]), depth - 1); continue; }
-      var m = /^(flightplans|aircraft|airports)_(.+)\.txt$/i.exec(e.name); if (!m) continue;
-      var key = path.join('/') + '|' + m[2].toLowerCase();
-      var x = plans[key] = plans[key] || { name: m[2], path: path.slice(), fp: null, ac: null, ap: null };
-      x[{ flightplans: 'fp', aircraft: 'ac', airports: 'ap' }[m[1].toLowerCase()]] = e;
-    }
+    aitmImProg([fpRoot.name].concat(path).join('\\'));
+    try {
+      for await (var e of d.values()) {
+        if (++seen % 20 === 0) aitmImProg([fpRoot.name].concat(path).join('\\'), '· ' + seen + ' entries');
+        if (e.kind === 'directory') { if (depth > 0 && !/^backups$/i.test(e.name)) await walk(e, path.concat([e.name]), depth - 1); continue; }
+        var m = /^(flightplans|aircraft|airports)_(.+)\.txt$/i.exec(e.name); if (!m) continue;
+        var key = path.join('/') + '|' + m[2].toLowerCase();
+        var x = plans[key] = plans[key] || { name: m[2], path: path.slice(), fp: null, ac: null, ap: null };
+        x[{ flightplans: 'fp', aircraft: 'ac', airports: 'ap' }[m[1].toLowerCase()]] = e;
+      }
+    } catch (err) { skipped.push([fpRoot.name].concat(path).join('\\') + ' (folder: ' + (err && err.name || err) + ')'); }
   }
   await walk(fpRoot, [], 4);
   var isPkg = false, tdir = out;
   try { await out.getFileHandle('layout.json'); isPkg = true; } catch (e) {}
   if (isPkg) { try { tdir = await (await (await out.getDirectoryHandle('Scenery')).getDirectoryHandle('World')).getDirectoryHandle('Traffic'); } catch (e) { tdir = null; } }
   var bgls = {}, removed = {}, rdir = null;
-  if (tdir) for await (var b of tdir.values()) if (b.kind === 'file' && /\.bgl$/i.test(b.name)) bgls[b.name.toLowerCase()] = b;
+  aitmImProg(out.name + '\\Scenery\\World\\Traffic', '· the BGLs');
+  if (tdir) {
+    try { for await (var b of tdir.values()) if (b.kind === 'file' && /\.bgl$/i.test(b.name)) bgls[b.name.toLowerCase()] = b; }
+    catch (err) { skipped.push('the Traffic folder (' + (err && err.name || err) + ')'); }
+  }
   try { rdir = await out.getDirectoryHandle(AITM_REMOVED); } catch (e) {}
-  if (rdir) for await (var b2 of rdir.values()) if (b2.kind === 'file' && /\.bgl\.off$/i.test(b2.name)) removed[b2.name.slice(0, -4).toLowerCase()] = b2;
+  if (rdir) {
+    try { for await (var b2 of rdir.values()) if (b2.kind === 'file' && /\.bgl\.off$/i.test(b2.name)) removed[b2.name.slice(0, -4).toLowerCase()] = b2; }
+    catch (err) { skipped.push(AITM_REMOVED + ' (' + (err && err.name || err) + ')'); }
+  }
   var norm = function (t) { return String(t).toLowerCase().replace(/[^a-z0-9]/g, ''); };
   var bare = function (fname) { return String(fname).replace(/\.off$/i, '').replace(/\.bgl$/i, '').replace(/^traffic_/i, ''); };
   var finder = function (map) {
@@ -3292,12 +3341,20 @@ async function aitmImScan(msg) {
   Object.keys(removed).forEach(function (k) {
     if (!usedR[k]) rows.push({ name: bare(removed[k].name), path: [], fp: null, ac: null, ap: null, bgl: null, removed: removed[k] });
   });
+  // the dates; a file Chrome cannot read right now (in use, OneDrive busy) gets no date and is named above the list
+  var dateOf = async function (h) {
+    aitmImProg(h.name);
+    try { return (await h.getFile()).lastModified; } catch (err) { skipped.push(h.name + ' (' + (err && err.name || err) + ')'); return 0; }
+  };
   for (var i = 0; i < rows.length; i++) {
-    rows[i].fpDate = rows[i].fp ? (await rows[i].fp.getFile()).lastModified : 0;
-    rows[i].bglDate = rows[i].bgl ? (await rows[i].bgl.getFile()).lastModified : 0;
+    if (i % 10 === 0) aitmImProg(rows[i].name, '· dates ' + i + ' / ' + rows.length);
+    rows[i].fpDate = rows[i].fp ? await dateOf(rows[i].fp) : 0;
+    rows[i].bglDate = rows[i].bgl ? await dateOf(rows[i].bgl) : 0;
   }
   rows.sort(function (a, b) { var x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; });
-  aitm.im = { rows: rows, fpRoot: fpRoot, out: out, tdir: tdir, isPkg: isPkg };
+  if (seq != null && seq !== aitm.imSeq) return;
+  aitm.im = { rows: rows, fpRoot: fpRoot, out: out, tdir: tdir, isPkg: isPkg, skipped: skipped };
+  aitmImWatch(false);
   aitmImRender(msg);
 }
 function aitmImCss() {
@@ -3331,7 +3388,10 @@ function aitmImRender(msg) {
     + '<select class="aitm-in" style="margin-left:auto;padding:3px 6px;" onchange="aitm.imF=this.value;aitmImFilter()">'
     + opt('all', 'All') + opt('in', 'BGL in the Traffic folder') + opt('out', 'BGL not in the Traffic folder') + opt('notxt', 'BGL without txt') + '</select>'
     + '<input class="aitm-in" placeholder="🔍 filter" style="width:190px;padding:3px 8px;" value="' + aitmEsc(aitm.imQ || '') + '" oninput="aitm.imQ=this.value;aitmImFilter()">'
+    + '<button class="aitm-btn" style="padding:3px 10px;" onclick="aitmImMsg(\'Reading the folders …\');aitmImScan()" title="Read both folders again">Refresh</button>'
     + '<button class="aitm-btn" style="padding:3px 10px;" onclick="aitmKvSet(\'fpRoot\', null).then(function(){aitmInstallManager();})">Other folders…</button></div>'
+    + (im.skipped && im.skipped.length ? '<div style="color:#f0b400;margin-bottom:6px;line-height:1.5;">⚠ Could not be read just now (in use, or OneDrive is uploading / downloading it): '
+      + aitmEsc(im.skipped.slice(0, 6).join(', ')) + (im.skipped.length > 6 ? ' and ' + (im.skipped.length - 6) + ' more' : '') + '. They may be missing from the list or show no date — Refresh in a moment.</div>' : '')
     + '<div id="aitm-im-msg" style="min-height:18px;margin-bottom:6px;line-height:1.5;">' + (msg ? (msg.warn ? '<span style="color:#f0b400;">' : '<span style="color:#3fb950;">') + msg.html + '</span>' : '<span style="color:var(--txt3);">Green = there, red = missing. Transfer to BGL compiles the txt into the Traffic folder; Remove from BGL takes the BGL out (a copy stays in ' + aitmEsc(im.out.name) + '\\' + AITM_REMOVED + '); Delete txt deletes the airline\'s three txt files (copies in ' + aitmEsc(im.fpRoot.name) + '\\Backups). Restart the simulator afterwards.</span>') + '</div>'
     + '<div id="aitm-im-scroll" style="max-height:62vh;overflow:auto;border:1px solid var(--bdr);border-radius:8px;">'
     + '<table style="width:100%;border-collapse:collapse;font-size:12px;">'
