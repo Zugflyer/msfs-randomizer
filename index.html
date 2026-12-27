@@ -9912,6 +9912,9 @@ let rotSort = (function(){ try{ return localStorage.getItem('rot_sort')||''; }ca
 let rotHideAssigned = (function(){ try{ return localStorage.getItem('rot_hide_assigned')==='1'; }catch(e){ return false; } })();
 function setRotSort(v){ rotSort=v||''; try{ localStorage.setItem('rot_sort', rotSort); }catch(e){} renderRotationBars(); }
 function toggleRotHideAssigned(){ rotHideAssigned=!rotHideAssigned; try{ localStorage.setItem('rot_hide_assigned', rotHideAssigned?'1':'0'); }catch(e){} renderRotationBars(); }
+// "Hide daily assigned": hide only the flights that are placed on every day of the week (both weeks in 2-week mode)
+let rotHideDaily = (function(){ try{ return localStorage.getItem('rot_hide_daily')==='1'; }catch(e){ return false; } })();
+function toggleRotHideDaily(){ rotHideDaily=!rotHideDaily; try{ localStorage.setItem('rot_hide_daily', rotHideDaily?'1':'0'); }catch(e){} renderRotationBars(); }
 let rotAcMeta = null;         // Aircraft file of a TTools import: { airline, lines, types:[{acNum,key}], maxAc }
 // Next free registration of a type: unused regs of its pool first, then the series continued
 // (PP-VNS → PP-VNT, N771TW → N772TW, D-ABYA → D-ABYB …).
@@ -11006,6 +11009,10 @@ function renderRotationBars() {
   // already assigned (placed on an aircraft at least once); split legs per direction
   const isAssigned = (li, which) => rotSplitLegs.has(+li) ? legDepartureDays(+li, which).size>0 : rotLegAssignmentCount(+li)>0;
   const nAssigned = Object.keys(byLeg).filter(li=> rotSplitLegs.has(+li) ? (isAssigned(li,'out')&&isAssigned(li,'ret')) : isAssigned(li)).length;
+  // placed on EVERY day of the cycle (7 days, or 14 in 2-week mode); split legs per direction
+  const isDailyAssigned = (li, which) => legDepartureDays(+li, rotSplitLegs.has(+li) ? which : 'out').size >= ROT_NDAYS;
+  const nDaily = Object.keys(byLeg).filter(li=> rotSplitLegs.has(+li) ? (isDailyAssigned(li,'out')&&isDailyAssigned(li,'ret')) : isDailyAssigned(li)).length;
+  const hidden = (li, which) => (rotHideAssigned && isAssigned(li, which)) || (rotHideDaily && isDailyAssigned(li, which));
   if (tools) {
     tools.innerHTML = '';
     tools.appendChild(buildSortControl(rotSort, v=>setRotSort(v)));
@@ -11016,6 +11023,18 @@ function renderRotationBars() {
     ha.style.cssText='font-size:11px;font-weight:600;padding:3px 12px;border-radius:12px;border:1px solid #3fb950;background:'+(rotHideAssigned?'#3fb950':'rgba(63,185,80,.1)')+';color:'+(rotHideAssigned?'#0d1117':'#7ee787')+';cursor:pointer;';
     ha.onclick=()=>toggleRotHideAssigned();
     tools.appendChild(ha);
+    // switch next to it: hide only the flights placed on every day
+    const hd=document.createElement('span');
+    const wk = ROT_WEEKS===2 ? 'both weeks' : 'the week';
+    hd.title = (rotHideDaily ? 'Show the flights that are placed on every day of '+wk+' again'
+                             : 'Hide only the flights that are placed on an aircraft on EVERY day of '+wk+' — flights with free days stay up here')
+             + (rotHideAssigned ? ' (Hide assigned is on and hides all placed flights anyway)' : '');
+    hd.style.cssText='display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;user-select:none;color:'+(rotHideDaily?'#7ee787':'var(--txt2)')+';opacity:'+(rotHideAssigned?'.5':'1')+';';
+    hd.innerHTML='<span style="width:30px;height:16px;border-radius:8px;position:relative;flex:none;background:'+(rotHideDaily?'#3fb950':'var(--bdr2)')+';">'
+      +'<span style="position:absolute;top:2px;left:'+(rotHideDaily?'16px':'2px')+';width:12px;height:12px;border-radius:50%;background:#fff;"></span></span>'
+      +'Hide daily assigned ('+nDaily+')';
+    hd.onclick=()=>toggleRotHideDaily();
+    tools.appendChild(hd);
     if (hasExisting) {
       const nOld = Object.keys(byLeg).filter(li=>rotLegNew[+li]===false).length;
       const tb=document.createElement('button');
@@ -11056,17 +11075,19 @@ function renderRotationBars() {
     const bars = byLeg[legIdx].slice().sort(rotBarOrder);
     const isSplit = rotSplitLegs.has(parseInt(legIdx));
     if(!isSplit){
-      if (rotHideAssigned && isAssigned(legIdx)) return;
+      if (hidden(legIdx)) return;
       buildRow(legIdx, bars, 'pair', false); shown++;
     } else {
       const out = bars.filter(b=>b.dir==='out');
       const ret = bars.filter(b=>b.dir==='ret');
-      if(out.length && !(rotHideAssigned && isAssigned(legIdx,'out'))) { buildRow(legIdx, out, 'out', true); shown++; }
-      if(ret.length && !(rotHideAssigned && isAssigned(legIdx,'ret'))) { buildRow(legIdx, ret, 'ret', true); shown++; }
+      if(out.length && !hidden(legIdx,'out')) { buildRow(legIdx, out, 'out', true); shown++; }
+      if(ret.length && !hidden(legIdx,'ret')) { buildRow(legIdx, ret, 'ret', true); shown++; }
     }
   });
   if (rotHideAssigned && legOrder.length && !shown) {
     container.innerHTML='<div style="font-size:12px;color:#7ee787;padding:10px 4px;">✓ All flights are placed on an aircraft — click 👁 Show assigned to see them again.</div>';
+  } else if (rotHideDaily && legOrder.length && !shown) {
+    container.innerHTML='<div style="font-size:12px;color:#7ee787;padding:10px 4px;">✓ All flights are placed on every day — switch off Hide daily assigned to see them again.</div>';
   }
 }
 
