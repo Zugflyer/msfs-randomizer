@@ -1090,7 +1090,7 @@ if(q==='1'||(q!=='0'&&s!=='0'&&phone))document.documentElement.classList.add('m'
 
           <!-- Import routes from Excel: with times → Known schedule, without times → Random schedule -->
           <div id="aigen-al-import" style="display:flex;flex-direction:column;align-items:center;gap:3px;">
-            <button type="button" onclick="aiGenAlImportClick()" title="TTools: pick the Flightplans_….txt in the list of your flight plan folders — Aircraft_….txt of the same name (same folder) is loaded with it automatically, the routes and the Rotation Planner are filled from the plan. — Excel file (columns AIRLINE, FLN, FROM, DEP, ARR, NIGHTFLIGHT, TO, EQP, GRD): button &quot;Excel file…&quot; in the list. DEP/ARR empty = Random schedule, FLN empty = flight numbers are generated."
+            <button type="button" onclick="aiGenAlImportClick()" title="Load routes from an Excel file (with a template to download) or from TTools files (Flightplans_….txt, Aircraft_….txt is loaded with it)"
               style="font-size:12px;font-weight:600;padding:7px 14px;border-radius:var(--r);border:1px solid var(--acc);color:#c9b8ff;background:rgba(123,97,255,.12);cursor:pointer;white-space:nowrap;font-family:inherit;">
               ⬆ Import XLS / TTools
             </button>
@@ -2563,6 +2563,8 @@ function catDownloadAirportTemplate() {
   wh['!cols'] = [{ wch: 18 }, { wch: 60 }, { wch: 30 }, { wch: 8 }, { wch: 12 }, { wch: 10 }, { wch: 44 }];
   XLSX.utils.book_append_sheet(wb, wh, 'Help');
   XLSX.writeFile(wb, 'MSFS Manager - airport category template.xlsx');
+  // focus off the download button, so Enter now takes the default button (Choose … file)
+  try { if (document.activeElement) document.activeElement.blur(); } catch (e) {}
 }
 
 // Step 2b: routing category — how routings are written, the name, then an empty category to type into
@@ -7586,7 +7588,81 @@ async function aiGenAlImportTTools(files, opts){
 // "Open txt" in the AI Traffic Manager). A click loads the plan together with Aircraft_….txt of the same
 // name from the same folder — no second file to pick. "Excel file…" opens the file window for XLS/CSV.
 // Browsers without folder access (Safari, Firefox): the file window as before (select both txt files).
+// Import button: first the choice Excel or TTools
 function aiGenAlImportClick() {
+  const choice = (fn, icon, title, text) =>
+    `<button type="button" onclick="${fn}" onmouseenter="this.style.borderColor='var(--acc)'" onmouseleave="this.style.borderColor='var(--bdr2)'"
+      style="flex:1;text-align:left;padding:14px 16px;border-radius:10px;border:1px solid var(--bdr2);background:var(--surf2);color:var(--txt);cursor:pointer;font-family:var(--ff);">
+      <div style="font-size:14px;font-weight:700;color:#fff;margin-bottom:6px;">${icon} ${title}</div>
+      <div style="font-size:12px;color:var(--txt2);line-height:1.5;">${text}</div></button>`;
+  aitmModal('Import routes',
+    '<div style="font-size:12px;color:var(--txt2);margin-bottom:12px;">What do you want to load?</div>'
+    + '<div style="display:flex;gap:12px;">'
+    + choice('aitmCloseModal();aiGenAlXlsDialog()', '▦', 'Excel (XLS)', 'Your own list of flights, one row per flight. Download the template, fill it in and load it.')
+    + choice('aitmCloseModal();aiGenAlImportTTClick()', '✈', 'TTools (txt)', 'A Flightplans_….txt from your flight plan folders. Aircraft_….txt is loaded with it.')
+    + '</div>');
+}
+
+// The columns the Excel import reads (row 1 of the sheet) — also the template and the help table
+const AL_XLS_COLS = [
+  ['AIRLINE',     'ICAO code of the airline, e.g. SWR.', 'Airport mode: yes. Airline mode: optional (the airline set above, else the most frequent code of the file)'],
+  ['FLN',         'Flight number, digits only, e.g. 138. Empty → generated. The same number on rows one below the other = one flight with stops.', 'optional'],
+  ['FROM',        'Departure airport, ICAO (or IATA), e.g. LSZH. Empty → the TO of the row above.', 'yes'],
+  ['DEP',         'Departure time, local: 13:05, 1305 or an Excel time.', 'optional — no times at all → Random schedule'],
+  ['ARR',         'Arrival time, local.', 'optional'],
+  ['NIGHTFLIGHT', 'Arrival day: +1 = next day, -1 = day before, empty = same day.', 'optional'],
+  ['TO',          'Arrival airport, ICAO (or IATA), e.g. VHHH.', 'yes'],
+  ['EQP',         'Aircraft type (ICAO), e.g. A35K, B77W, A320.', 'optional'],
+  ['GRD',         'Minimum ground time in minutes, e.g. 60. The most frequent value goes into MIN GROUND TIME.', 'optional'],
+  ['LEG #',       'Leg number, for Sort by → Leg number.', 'optional'],
+];
+
+// Excel: how to fill in the sheet, the template, then the file
+function aiGenAlXlsDialog() {
+  const th = 'text-align:left;padding:5px 8px;border-bottom:1px solid var(--bdr2);color:var(--txt3);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em;';
+  const td = 'padding:6px 8px;border-bottom:1px solid var(--bdr);vertical-align:top;line-height:1.45;';
+  const rows = AL_XLS_COLS.map(c => `<tr><td style="${td}font-family:monospace;color:#fff;white-space:nowrap;">${c[0]}</td><td style="${td}">${c[1]}</td><td style="${td}color:var(--txt3);font-size:11px;">${c[2]}</td></tr>`).join('');
+  aitmModal('Import Excel',
+    `<div style="font-size:12px;color:var(--txt2);line-height:1.7;">
+      <b style="color:#fff;">1.</b> Download the Excel template. Fill in one row per flight on its first sheet “Flights” and keep the column names in row 1. The sheet “Help” shows examples.<br>
+      <b style="color:#fff;">2.</b> Choose the filled-in file. With times → <b style="color:#fff;">Known schedule</b>; without any times → <b style="color:#fff;">Random schedule</b> (block times estimated).</div>
+     <table style="border-collapse:collapse;font-size:12px;color:var(--txt2);margin:12px 0 8px;width:100%;"><thead><tr><th style="${th}">Column</th><th style="${th}">What to enter</th><th style="${th}">Needed</th></tr></thead><tbody>${rows}</tbody></table>
+     <div style="font-size:12px;color:var(--txt2);line-height:1.6;margin-bottom:12px;">
+      • Outbound and return are two rows (LSZH→VHHH and VHHH→LSZH); the import puts them together into one route.<br>
+      • Random schedule: one row per route (hub → destination) is enough, the return flight is added.<br>
+      • Rows with an airport that is not in Data are skipped and listed after the import.</div>
+     <button type="button" onclick="aiGenAlDownloadXlsTemplate()" style="font-size:12px;font-weight:600;padding:6px 14px;border-radius:6px;border:1px solid #3fb950;background:transparent;color:#3fb950;cursor:pointer;">⬇ Download Excel template</button>`,
+    [['Choose Excel file…', () => { const inp = document.getElementById('aigen-al-import-file'); inp.value = ''; inp.click(); aitmCloseModal(); }, false, null, 'enter']], true);
+}
+// The template: sheet "Flights" (row 1 = the columns, to fill in) and sheet "Help" (columns and examples)
+function aiGenAlDownloadXlsTemplate() {
+  const cols = AL_XLS_COLS.map(c => c[0]);
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([cols]);
+  ws['!cols'] = [{ wch: 9 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 12 }, { wch: 7 }, { wch: 7 }, { wch: 6 }, { wch: 7 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Flights');
+  const help = [['Column', 'What to enter', 'Needed']].concat(AL_XLS_COLS)
+    .concat([[], ['One row per flight on the sheet "Flights". Rows above the column names are ignored.'],
+      ['Outbound and return are two rows; the import puts them together into one route.'],
+      [], ['Example 1 — Known schedule (with times)'], cols.concat(['Note']),
+      ['SWR', '138', 'LSZH', '13:05', '07:15', '+1', 'VHHH', 'B77W', '90', '', 'arrives the next day'],
+      ['SWR', '139', 'VHHH', '23:15', '06:10', '+1', 'LSZH', 'B77W', '90', '', 'its return'],
+      ['SWR', '1638', 'LSZH', '07:10', '08:25', '', 'LFPG', 'A320', '40', '', ''],
+      ['SWR', '1639', 'LFPG', '09:05', '10:15', '', 'LSZH', 'A320', '40', '', ''],
+      [], ['Example 2 — Random schedule (no times: one row per route, the return is added)'], cols.concat(['Note']),
+      ['SWR', '', 'LSZH', '', '', '', 'LFPG', 'A320', '', '', 'flight numbers are generated'],
+      ['SWR', '', 'LSZH', '', '', '', 'EGLL', 'A320', '', '', ''],
+      ['SWR', '', 'LSZH', '', '', '', 'VHHH', 'B77W', '', '', '']]);
+  const wh = XLSX.utils.aoa_to_sheet(help);
+  wh['!cols'] = [{ wch: 13 }, { wch: 70 }, { wch: 48 }, { wch: 7 }, { wch: 7 }, { wch: 12 }, { wch: 7 }, { wch: 7 }, { wch: 6 }, { wch: 7 }, { wch: 28 }];
+  XLSX.utils.book_append_sheet(wb, wh, 'Help');
+  XLSX.writeFile(wb, 'MSFS Manager - AI Generator routes template.xlsx');
+  // focus off the download button, so Enter now takes the default button (Choose … file)
+  try { if (document.activeElement) document.activeElement.blur(); } catch (e) {}
+}
+
+// TTools: the list of the Flightplans_ files
+function aiGenAlImportTTClick() {
   const inp = document.getElementById('aigen-al-import-file');
   // no folder access in this browser, or an older aitm.js still in the browser cache → the file window as before
   if (!window.showDirectoryPicker || typeof aitmOtDone !== 'function') { inp.click(); return; }
