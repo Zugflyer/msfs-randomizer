@@ -7269,8 +7269,13 @@ async function aiGenAlImportXls(file) {
     if (aiGenAlNoReturn) msg+=' · No return flight: one row per flight';
     // implausible block times (usually a wrong NIGHT / day offset in the sheet)
     if (timed) {
-      const longOnes=aiGenAlLegs.filter(l=>legs.includes(l)).map(l=>({ l, b:alKnownBlock(l,'out') })).filter(x=>alBlockTooLong(x.b));
-      if (longOnes.length) msg+=' · ⚠ block time over 23 h: '+longOnes.slice(0,3).map(x=>x.l.dep[0]+'→'+x.l.arr[0]+' '+x.b+' (NIGHT '+(x.l.arrDayOff>0?'+':'')+(x.l.arrDayOff||0)+')').join(', ')+' — check the day offset';
+      // outbound and return flights
+      const longOnes=[];
+      aiGenAlLegs.filter(l=>legs.includes(l)).forEach(l=>{
+        const bo=alKnownBlock(l,'out'); if (alBlockTooLong(bo)) longOnes.push({ from:l.dep, to:l.arr, b:bo, off:l.arrDayOff||0, fln:l.flightNum });
+        if (l.rDepFixed || l.rArrFixed) { const br=alKnownBlock(l,'ret'); if (alBlockTooLong(br)) longOnes.push({ from:l.arr, to:l.dep||aiGenAlHub, b:br, off:l.rArrDayOff||0, fln:l.rFlightNum }); }
+      });
+      if (longOnes.length) msg+=' · ⚠ block time over 23 h: '+longOnes.slice(0,3).map(x=>(x.fln?x.fln+' ':'')+(x.from&&x.from[0])+'→'+(x.to&&x.to[0])+' '+x.b+' (NIGHT '+(x.off>0?'+':'')+x.off+')').join(', ')+' — check the day offset';
     }
     if (noTimes) msg+=' · '+noTimes+' without times (please complete)';
     if (parsed.problems.length) {
@@ -7604,17 +7609,19 @@ function aiGenAlImportClick() {
 }
 
 // The columns the Excel import reads (row 1 of the sheet) — also the template and the help table
+// (the columns are found by their name, in any order; other names that work: AIRLINE for ALN,
+// NIGHTFLIGHT for NIGHT, TYPE for EQP, FLIGHT for FLN, STD/STA for DEP/ARR)
 const AL_XLS_COLS = [
-  ['AIRLINE',     'ICAO code of the airline, e.g. SWR.', 'Airport mode: yes. Airline mode: optional (the airline set above, else the most frequent code of the file)'],
-  ['FLN',         'Flight number, digits only, e.g. 138. Empty → generated. The same number on rows one below the other = one flight with stops.', 'optional'],
-  ['FROM',        'Departure airport, ICAO (or IATA), e.g. LSZH. Empty → the TO of the row above.', 'yes'],
-  ['DEP',         'Departure time, local: 13:05, 1305 or an Excel time.', 'optional — no times at all → Random schedule'],
-  ['ARR',         'Arrival time, local.', 'optional'],
-  ['NIGHTFLIGHT', 'Arrival day: +1 = next day, -1 = day before, empty = same day.', 'optional'],
-  ['TO',          'Arrival airport, ICAO (or IATA), e.g. VHHH.', 'yes'],
-  ['EQP',         'Aircraft type (ICAO), e.g. A35K, B77W, A320.', 'optional'],
-  ['GRD',         'Minimum ground time in minutes, e.g. 60. The most frequent value goes into MIN GROUND TIME.', 'optional'],
-  ['LEG #',       'Leg number, for Sort by → Leg number.', 'optional'],
+  ['ALN',   'ICAO code of the airline, e.g. SWR.', 'Airport mode: yes. Airline mode: optional (the airline set above, else the most frequent code of the file)'],
+  ['EQP',   'Aircraft type (ICAO), e.g. A35K, B77W, A320.', 'optional'],
+  ['FLN',   'Flight number, digits only, e.g. 138. Empty → generated. The same number on rows one below the other = one flight with stops.', 'optional'],
+  ['FROM',  'Departure airport, ICAO or IATA, e.g. LSZH or ZRH. Empty → the TO of the row above.', 'yes'],
+  ['DEP',   'Departure time, local: 13:05, 1305 or an Excel time.', 'optional — no times at all → Random schedule'],
+  ['ARR',   'Arrival time, local.', 'optional'],
+  ['TO',    'Arrival airport, ICAO or IATA, e.g. VHHH or HKG.', 'yes'],
+  ['NIGHT', 'Arrival day: 1 = next day, -1 = day before, empty = same day.', 'optional'],
+  ['GRD',   'Minimum ground time in minutes, e.g. 60. The most frequent value goes into MIN GROUND TIME.', 'optional'],
+  ['LEG #', 'Leg number, for Sort by → Leg number.', 'optional'],
 ];
 
 // Excel: how to fill in the sheet, the template, then the file
@@ -7639,22 +7646,23 @@ function aiGenAlDownloadXlsTemplate() {
   const cols = AL_XLS_COLS.map(c => c[0]);
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([cols]);
-  ws['!cols'] = [{ wch: 9 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 12 }, { wch: 7 }, { wch: 7 }, { wch: 6 }, { wch: 7 }];
+  ws['!cols'] = [{ wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 6 }, { wch: 7 }];
   XLSX.utils.book_append_sheet(wb, ws, 'Flights');
   const help = [['Column', 'What to enter', 'Needed']].concat(AL_XLS_COLS)
     .concat([[], ['One row per flight on the sheet "Flights". Rows above the column names are ignored.'],
       ['Outbound and return are two rows; the import puts them together into one route.'],
+      ['The columns may stand in any order. Also understood: AIRLINE for ALN, NIGHTFLIGHT for NIGHT, TYPE for EQP.'],
       [], ['Example 1 — Known schedule (with times)'], cols.concat(['Note']),
-      ['SWR', '138', 'LSZH', '13:05', '07:15', '+1', 'VHHH', 'B77W', '90', '', 'arrives the next day'],
-      ['SWR', '139', 'VHHH', '23:15', '06:10', '+1', 'LSZH', 'B77W', '90', '', 'its return'],
-      ['SWR', '1638', 'LSZH', '07:10', '08:25', '', 'LFPG', 'A320', '40', '', ''],
-      ['SWR', '1639', 'LFPG', '09:05', '10:15', '', 'LSZH', 'A320', '40', '', ''],
+      ['SWR', 'B77W', '138', 'ZRH', '1305', '715', 'HKG', '1', '90', '', 'arrives the next day'],
+      ['SWR', 'B77W', '139', 'HKG', '2315', '610', 'ZRH', '1', '90', '', 'its return'],
+      ['SWR', 'A320', '1638', 'LSZH', '07:10', '08:25', 'LFPG', '', '40', '', 'ICAO codes and 07:10 work too'],
+      ['SWR', 'A320', '1639', 'LFPG', '09:05', '10:15', 'LSZH', '', '40', '', ''],
       [], ['Example 2 — Random schedule (no times: one row per route, the return is added)'], cols.concat(['Note']),
-      ['SWR', '', 'LSZH', '', '', '', 'LFPG', 'A320', '', '', 'flight numbers are generated'],
-      ['SWR', '', 'LSZH', '', '', '', 'EGLL', 'A320', '', '', ''],
-      ['SWR', '', 'LSZH', '', '', '', 'VHHH', 'B77W', '', '', '']]);
+      ['SWR', 'A320', '', 'LSZH', '', '', 'LFPG', '', '', '', 'flight numbers are generated'],
+      ['SWR', 'A320', '', 'LSZH', '', '', 'EGLL', '', '', '', ''],
+      ['SWR', 'B77W', '', 'LSZH', '', '', 'VHHH', '', '', '', '']]);
   const wh = XLSX.utils.aoa_to_sheet(help);
-  wh['!cols'] = [{ wch: 13 }, { wch: 70 }, { wch: 48 }, { wch: 7 }, { wch: 7 }, { wch: 12 }, { wch: 7 }, { wch: 7 }, { wch: 6 }, { wch: 7 }, { wch: 28 }];
+  wh['!cols'] = [{ wch: 8 }, { wch: 70 }, { wch: 48 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 7 }, { wch: 6 }, { wch: 7 }, { wch: 30 }];
   XLSX.utils.book_append_sheet(wb, wh, 'Help');
   XLSX.writeFile(wb, 'MSFS Manager - AI Generator routes template.xlsx');
   // focus off the download button, so Enter now takes the default button (Choose … file)
