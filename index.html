@@ -1207,7 +1207,7 @@ if(q==='1'||(q!=='0'&&s!=='0'&&phone))document.documentElement.classList.add('m'
         <button onclick="generateTToolsFromRotations()" title="Saves Flightplans_CRE_….txt and Aircraft_CRE_….txt together into one folder — the folder picker opens in the folder used last time (at first in CRE flightplans). Files that are replaced keep a copy in Backups." style="font-size:12px;font-weight:600;padding:5px 14px;border-radius:var(--r);border:none;background:#3fb950;color:#fff;cursor:pointer;white-space:nowrap;">⬇ TTools files</button>
         <button onclick="openMergeDialog()" style="font-size:12px;font-weight:600;padding:5px 14px;border-radius:var(--r);border:1px solid #3fb950;background:transparent;color:#3fb950;cursor:pointer;white-space:nowrap;">+ Merge into Flightplan</button>
         <button onclick="aitmFromGenerator()" title="Open these rotations in the AI Traffic Manager: assign your installed aircraft and compile the traffic BGL" style="font-size:12px;font-weight:600;padding:5px 14px;border-radius:var(--r);border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer;white-space:nowrap;">→ AI Traffic Manager</button>
-        <button id="rot-daily-all" onclick="toggleRotDailyAll()" title="Daily for all rotations: when on, every rotation is set to Daily — dragging it onto an aircraft fills all 7 days of week 1. Single rotations can still be switched off with their own Daily button."
+        <button id="rot-daily-all" onclick="toggleRotDailyAll()" title="Daily for all rotations: when on, every rotation is set to Daily — dragging it onto an aircraft fills every day (all 14 days in 2-week mode). Single rotations can still be switched off with their own Daily button."
           style="font-size:12px;font-weight:600;padding:5px 14px;border-radius:var(--r);border:1px solid var(--acc);background:transparent;color:#c9b8ff;cursor:pointer;white-space:nowrap;">Daily for all</button>
         <span id="rot-tz-label" style="font-size:11px;font-weight:600;white-space:nowrap;" title="Date whose time zones (summer / winter time) this planner uses — change it top right on the routes page"></span>
         <div id="rot-status" style="font-size:11px;color:var(--txt3);"></div>
@@ -9886,7 +9886,7 @@ let rotBars = [];        // built time bars
 let rotResearch = null;  // cached research so we don't re-call API
 let rotAircraft = [];    // [{type, eqp, airline, reg, assignments:{0:[],...13:[]}}] day 0=Sun wk1 .. 13=Sat wk2
 let rotSplitLegs = new Set(); // legIdx values whose outbound/return are split into independent bars
-let rotDailyLegs = new Set(); // legIdx values marked "Daily" — dropping replicates to the 7 days of week 1
+let rotDailyLegs = new Set(); // legIdx values marked "Daily" — dropping replicates to every day (both weeks in 2-week mode)
 // Master switch in the planner header: every rotation is Daily (also new ones after an update)
 let rotDailyAll = (function(){ try { return localStorage.getItem('rot_daily_all')==='1'; } catch(e) { return false; } })();
 function rotApplyDailyAll(){ if (rotDailyAll) rotBars.forEach(b=>rotDailyLegs.add(b.legIdx)); }
@@ -10959,12 +10959,13 @@ function renderRotationBars() {
     ctrlBtn.style.cssText+=';font-size:9px;padding:2px 8px;border-radius:10px;border:1px solid var(--bdr2);background:transparent;color:var(--txt3);cursor:pointer;white-space:nowrap;';
     trackCol.appendChild(ctrlBtn);
 
-    // "Daily" toggle — when on, dropping this leg replicates it across the 7 days of week 1
+    // "Daily" toggle — when on, dropping this leg replicates it across every day (both weeks in 2-week mode)
     if(!isSplit || which==='out'){
       const isDaily = rotDailyLegs.has(parseInt(legIdx));
       const dailyBtn=document.createElement('button');
       dailyBtn.textContent = (isDaily?'✓ ':'')+'Daily';
-      dailyBtn.title='When on, dragging this rotation onto an aircraft fills all 7 days of the week at once';
+      dailyBtn.title = ROT_WEEKS===2 ? 'When on, dragging this rotation onto an aircraft fills all 14 days of both weeks at once'
+                                     : 'When on, dragging this rotation onto an aircraft fills all 7 days of the week at once';
       dailyBtn.style.cssText='font-size:9px;padding:2px 8px;border-radius:10px;border:1px solid '+(isDaily?'var(--acc)':'var(--bdr2)')+';background:'+(isDaily?'var(--acc)':'transparent')+';color:'+(isDaily?'#fff':'var(--txt3)')+';cursor:pointer;white-space:nowrap;';
       dailyBtn.onclick=()=>{
         const li=parseInt(legIdx);
@@ -11879,8 +11880,9 @@ function dropPairOnAircraft(legIdx, acIdx, dropMinAbs, kind) {
   const dropDay = Math.max(0,Math.min(ROT_NDAYS-1,Math.floor(dropMinAbs/1440)));
   if (kind==='pair' && !rotSpanFits(legIdx, dropDay)) return;
   const daily = rotDailyLegs.has(legIdx);
-  // Which days to place on: just the drop day, or the 7 days of week 1 when "Daily" is on.
-  const days = daily ? [0,1,2,3,4,5,6] : [dropDay];   // Daily = one week (week 1); week 2 only by manual placement
+  // Which days to place on: just the drop day, or every day of the cycle when "Daily" is on
+  // (7 days; in 2-week mode all 14 days of both weeks)
+  const days = daily ? Array.from({ length: ROT_NDAYS }, (_, d) => d) : [dropDay];
 
   days.forEach(day=>{
     const uid = 'asg-'+Date.now()+'-'+Math.random().toString(36).slice(2,6)+'-'+day;
