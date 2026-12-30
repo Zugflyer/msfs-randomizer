@@ -174,6 +174,13 @@ textarea.json-area{width:100%;padding:7px;font-family:'SF Mono','Fira Code','Cou
 ::-webkit-scrollbar-thumb{background:var(--surf3);border-radius:2px;}
 /* Rotation Planner: big scrollbars in the time bars and the aircraft panes — always visible, easy to grab and drag */
 #rot-bars-container::-webkit-scrollbar, #rot-lanes-container::-webkit-scrollbar { width:16px; height:16px; }
+/* Rotation Planner: the line between the time bars and the aircraft, draggable */
+#rot-splitter { flex:0 0 9px; cursor:row-resize; touch-action:none; position:relative; background:transparent; }
+#rot-splitter::before { content:''; position:absolute; left:0; right:0; top:3px; height:2px; background:var(--bdr2); transition:background .12s, height .12s, top .12s; }
+#rot-splitter::after { content:''; position:absolute; left:50%; top:2px; width:44px; height:5px; margin-left:-22px; border-radius:3px; background:#5a5f7a; transition:background .12s; }
+#rot-splitter:hover::before, #rot-splitter.dragging::before { background:#7b61ff; height:3px; top:3px; }
+#rot-splitter:hover::after, #rot-splitter.dragging::after { background:#9d88ff; }
+body.rot-resizing, body.rot-resizing * { cursor:row-resize !important; user-select:none !important; }
 #rot-bars-container::-webkit-scrollbar-track, #rot-lanes-container::-webkit-scrollbar-track { background:rgba(255,255,255,.05); border-radius:8px; }
 #rot-bars-container::-webkit-scrollbar-thumb, #rot-lanes-container::-webkit-scrollbar-thumb { background:#5a5f7a; border-radius:8px; border:3px solid transparent; background-clip:padding-box; min-height:40px; min-width:40px; }
 #rot-bars-container::-webkit-scrollbar-thumb:hover, #rot-lanes-container::-webkit-scrollbar-thumb:hover { background:#7b61ff; border:2px solid transparent; background-clip:padding-box; }
@@ -1213,12 +1220,14 @@ if(q==='1'||(q!=='0'&&s!=='0'&&phone))document.documentElement.classList.add('m'
         <div id="rot-status" style="font-size:11px;color:var(--txt3);"></div>
         <button id="rot-abort" style="display:none;font-size:11px;padding:4px 12px;border-radius:var(--r);border:1px solid #f85149;background:transparent;color:#f85149;cursor:pointer;">✕ Abort</button>
       </div>
-      <!-- Top half: time bars (50%) -->
-      <div style="display:flex;flex-direction:column;overflow:hidden;flex:0 0 50%;border-bottom:2px solid var(--bdr2);">
+      <!-- Top part: time bars (50% at first; the line below can be dragged up and down) -->
+      <div id="rot-top" style="display:flex;flex-direction:column;overflow:hidden;flex:0 0 50%;">
         <div style="padding:8px 16px 4px;font-size:11px;font-weight:600;color:var(--txt3);text-transform:uppercase;letter-spacing:.06em;flex-shrink:0;display:flex;align-items:center;gap:12px;"><span>Time bars — one per leg (outbound &amp; return) · drag a pair down onto an aircraft/day</span><span id="rot-bars-tools" style="display:flex;align-items:center;gap:10px;text-transform:none;letter-spacing:0;"></span></div>
         <div id="rot-bars-container" style="flex:1;overflow-y:auto;padding:6px 16px 12px;display:flex;flex-direction:column;gap:8px;"></div>
       </div>
-      <!-- Bottom half: aircraft resources with weekly UTC calendar (50%) -->
+      <!-- The dividing line: drag it up / down to give one part more room; double-click = half and half -->
+      <div id="rot-splitter" title="Drag up or down to resize · double-click: half and half"></div>
+      <!-- Bottom part: aircraft resources with weekly UTC calendar -->
       <div style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
         <div style="padding:8px 16px 4px;font-size:11px;font-weight:600;color:var(--txt3);text-transform:uppercase;letter-spacing:.06em;flex-shrink:0;">Aircraft — weekly schedule (times shown in UTC)</div>
         <div id="rot-lanes-container" style="flex:1;overflow:auto;padding:6px 16px 16px;"></div>
@@ -9911,6 +9920,47 @@ let rotOnlyNew = false;       // planner filter: show only the new routes' bars
 let rotSort = (function(){ try{ return localStorage.getItem('rot_sort')||''; }catch(e){ return ''; } })();
 let rotHideAssigned = (function(){ try{ return localStorage.getItem('rot_hide_assigned')==='1'; }catch(e){ return false; } })();
 function setRotSort(v){ rotSort=v||''; try{ localStorage.setItem('rot_sort', rotSort); }catch(e){} renderRotationBars(); }
+// The line between the time bars (top) and the aircraft (bottom): drag it with the mouse.
+// The share of the top part is kept (localStorage rot_split, % of the planner's height).
+function rotSplitApply(pct) {
+  const top = document.getElementById('rot-top'); if (!top) return;
+  top.style.flex = '0 0 ' + pct + '%';
+}
+function initRotSplitter() {
+  const sp = document.getElementById('rot-splitter'), top = document.getElementById('rot-top');
+  if (!sp || !top || sp._init) return; sp._init = true;
+  try { const v = parseFloat(localStorage.getItem('rot_split')); if (v > 5 && v < 95) rotSplitApply(v); } catch (e) {}
+  let startY = 0, startH = 0, parentH = 0, bottomMin = 0, pid = null;
+  sp.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const parent = top.parentElement;
+    startY = e.clientY; startH = top.getBoundingClientRect().height; parentH = parent.getBoundingClientRect().height;
+    // the room above the top part (title bar of the planner) and the smallest sizes of both parts
+    const above = top.getBoundingClientRect().top - parent.getBoundingClientRect().top;
+    bottomMin = parentH - above - sp.offsetHeight - 90;
+    pid = e.pointerId; sp.setPointerCapture(pid);
+    sp.classList.add('dragging'); document.body.classList.add('rot-resizing');
+  });
+  sp.addEventListener('pointermove', e => {
+    if (pid === null || e.pointerId !== pid) return;
+    const h = Math.max(70, Math.min(bottomMin, startH + e.clientY - startY));
+    rotSplitApply((h / parentH * 100).toFixed(2));
+  });
+  const end = e => {
+    if (pid === null || e.pointerId !== pid) return;
+    try { sp.releasePointerCapture(pid); } catch (x) {}
+    pid = null;
+    sp.classList.remove('dragging'); document.body.classList.remove('rot-resizing');
+    const pct = parseFloat(top.style.flex.split(' ').pop());
+    if (pct > 0) try { localStorage.setItem('rot_split', String(pct)); } catch (x) {}
+  };
+  sp.addEventListener('pointerup', end);
+  sp.addEventListener('pointercancel', end);
+  sp.addEventListener('dblclick', () => { rotSplitApply(50); try { localStorage.setItem('rot_split', '50'); } catch (x) {} });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initRotSplitter); else initRotSplitter();
+
 function toggleRotHideAssigned(){ rotHideAssigned=!rotHideAssigned; try{ localStorage.setItem('rot_hide_assigned', rotHideAssigned?'1':'0'); }catch(e){} renderRotationBars(); }
 // "Hide daily assigned": hide only the flights that are placed on every day of the week (both weeks in 2-week mode)
 let rotHideDaily = (function(){ try{ return localStorage.getItem('rot_hide_daily')==='1'; }catch(e){ return false; } })();
