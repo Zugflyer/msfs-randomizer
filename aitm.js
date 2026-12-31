@@ -1117,12 +1117,55 @@ async function aitmOpenTxtList0(O) {
   aitm._otOpts = O;
   aitmModal(O.title || 'Open txt — Flightplans_ files', '<div id="aitm-ot" style="font-size:12px;color:var(--txt2);">Reading the folders …</div>',
     [['Other folder…', async function () {
-      try { var h = await window.showDirectoryPicker({ id: 'aitm-txtdir', mode: 'read' }); var d = (await aitmKvGet('txtDirs')) || []; d.push(h); await aitmKvSet('txtDirs', d); aitmCloseModal(); aitmOpenTxtList0(O); } catch (e) {}
+      // the folder picked here replaces the flight plan folder: the one that hangs is not read again
+      try {
+        var h = await window.showDirectoryPicker({ id: 'aitm-txtdir', mode: 'read' });
+        await aitmKvSet('fpRoot', h); await aitmKvSet('txtDirs', []);
+        aitm._fpH = h; aitm._otState = 'granted'; aitm._otGranted = true; aitm._freshDirs = [h];
+        aitmCloseModal(); aitmOpenTxtList0(O);
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        say('Chrome did not open the folder window: ' + (e && e.message || e) + ' — quit Chrome completely and open it again.', true);
+      }
     }, true], ['Pick a file instead…', function () { aitmCloseModal(); aitmOpenTxtPicker(O); }, true]].concat(O.more || []), 'wide');
-  var list = [];
+  var list = [], seen = 0, skipped = [], seq = aitm._otSeq = (aitm._otSeq || 0) + 1;
+  // The list of the last reading is shown at once (file handles kept in IndexedDB); the folders are read again
+  // behind it, sub folders side by side. OneDrive on the Mac hands folders over very slowly.
+  var cache = await aitmKvGet('otCache'), cached = null;
+  if (cache && cache.list && cache.list.length && cache.roots && cache.roots.length === ok.length) {
+    var same = await Promise.all(ok.map(function (h, i) { return TO(Promise.resolve().then(function () { return h.isSameEntry(cache.roots[i]); }).catch(function () { return false; })); }));
+    if (same.every(Boolean)) cached = cache.list;
+  }
+  var key = function (x) { return x.label + '|' + x.name.toLowerCase(); };
+  function show(l, note) {
+    if (seq !== aitm._otSeq) return;
+    l.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+    var box = document.getElementById('aitm-ot'); if (!box) return;
+    aitm._otList = l;
+    if (!document.getElementById('aitm-ot-list')) {
+      box.innerHTML = '<div id="aitm-ot-note" style="margin-bottom:8px;line-height:1.5;"></div>'
+        + '<input id="aitm-ot-q" class="aitm-in" placeholder="Search name or folder …" style="width:100%;box-sizing:border-box;margin-bottom:8px;" oninput="aitmOpenTxtList()">'
+        + '<div id="aitm-ot-list" style="max-height:62vh;overflow:auto;border:1px solid var(--bdr);border-radius:6px;"></div>';
+      setTimeout(function () { var qi = document.getElementById('aitm-ot-q'); if (qi) qi.focus(); }, 30);
+    }
+    document.getElementById('aitm-ot-note').innerHTML = note || '';
+    aitmOpenTxtList();
+  }
+  if (cached) show(cached.slice(), 'List of the last reading — looking for changes …');
+  // a folder that is not handed over within 45 s is skipped and named
   async function walk(d, root, path, depth) {
-    var files = {}, subs = [];
-    for await (var e of d.values()) {
+    var files = {}, subs = [], it = d.values(), where = [root.name].concat(path).join(' / ');
+    while (true) {
+      if (seq !== aitm._otSeq) return;
+      var tm, st = await Promise.race([
+        Promise.resolve(it.next()).catch(function (er) { return { err: er && er.name || 'error' }; }),
+        new Promise(function (r) { tm = setTimeout(function () { r({ err: 'no answer' }); }, 45000); })
+      ]);
+      clearTimeout(tm);
+      if (st.err) { skipped.push(where + ' (' + st.err + ')'); break; }
+      if (st.done) break;
+      var e = st.value;
+      if (++seen % 20 === 1) { var pb = cached ? null : document.getElementById('aitm-ot'); if (pb) pb.textContent = 'Reading the folders … ' + where + ' · ' + seen + ' entries'; }
       if (e.kind === 'directory') { if (depth > 0 && !/^backups$/i.test(e.name) && !/^removed bgls$/i.test(e.name)) subs.push(e); continue; }
       var m = /^(flightplans|aircraft|airports)(_.+)\.txt$/i.exec(e.name); if (!m) continue;
       var x = files[m[2].toLowerCase()] = files[m[2].toLowerCase()] || {};
@@ -1132,16 +1175,13 @@ async function aitmOpenTxtList0(O) {
       var x = files[k]; if (!x.flightplans) return;
       list.push({ name: x.flightplans.name, fp: x.flightplans, ac: x.aircraft || null, ap: x.airports || null, dir: d, label: [root.name].concat(path).join(' \\ ') });
     });
-    for (var s = 0; s < subs.length; s++) await walk(subs[s], root, path.concat([subs[s].name]), depth - 1);
+    await Promise.all(subs.map(function (sd) { return walk(sd, root, path.concat([sd.name]), depth - 1); }));
   }
-  for (var q = 0; q < ok.length; q++) { try { await walk(ok[q], ok[q], [], 5); } catch (e) {} }
-  list.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
-  aitm._otList = list;
-  var box = document.getElementById('aitm-ot'); if (!box) return;
-  box.innerHTML = '<input id="aitm-ot-q" class="aitm-in" placeholder="Search name or folder …" style="width:100%;box-sizing:border-box;margin-bottom:8px;" oninput="aitmOpenTxtList()">'
-    + '<div id="aitm-ot-list" style="max-height:62vh;overflow:auto;border:1px solid var(--bdr);border-radius:6px;"></div>';
-  aitmOpenTxtList();
-  setTimeout(function () { var qi = document.getElementById('aitm-ot-q'); if (qi) qi.focus(); }, 30);
+  await Promise.all(ok.map(function (h) { return walk(h, h, [], 5).catch(function (e) { skipped.push(h.name + ' (' + (e && e.name || e) + ')'); }); }));
+  if (seq !== aitm._otSeq) return;
+  if (skipped.length && cached) { var have = {}; list.forEach(function (x) { have[key(x)] = 1; }); cached.forEach(function (x) { if (!have[key(x)]) list.push(x); }); }
+  if (!skipped.length) aitmKvSet('otCache', { roots: ok, list: list.slice() });
+  show(list, skipped.length ? '<span style="color:#f0b400;">Not read — OneDrive or Chrome did not hand over: ' + aitmEsc(skipped.slice(0, 5).join(', ')) + (skipped.length > 5 ? ' …' : '') + '</span>' : '');
 }
 function aitmOpenTxtList() {
   var el = document.getElementById('aitm-ot-list'); if (!el) return;
