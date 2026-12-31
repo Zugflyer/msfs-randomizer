@@ -1745,6 +1745,18 @@ function aitmRenderBottom() {
   });
 }
 
+// the rotation window of a flight plan: leaving it (not back into the list) closes it
+function aitmTipBind() {
+  var t = document.getElementById('rot-hover-tip'); if (!t || t._aitmB) return; t._aitmB = 1;
+  t.addEventListener('mouseleave', function (e) {
+    if (!t._interactive) return;
+    var legs = document.getElementById('aitm-legs');
+    if (legs && e.relatedTarget && legs.contains(e.relatedTarget)) return;
+    if (e.buttons) return;   // still dragging (the pointer is captured)
+    aitm._tipRow = null; rotTipHide();
+  });
+}
+
 // ── interaction ──
 function aitmBind() {
   var legs = document.getElementById('aitm-legs');
@@ -1779,9 +1791,14 @@ function aitmBind() {
     legs.addEventListener('mousemove', function (e) {
       var row = e.target.closest('.aitm-pl');
       if (!row) { rotTipHide(); return; }
-      if (aitm._tipRow !== row) { aitm._tipRow = row; rotTipShow(e, aitmLegsTip(parseInt(row.dataset.i, 10)), { maxWidth: '760px', pad: '14px 18px' }); } else rotTipMove(e);
+      if (aitm._tipRow !== row) { aitm._tipRow = row; rotTipShow(e, aitmLegsTip(parseInt(row.dataset.i, 10)), { maxWidth: '760px', pad: '14px 18px', interactive: true }); aitmTipBind(); } else rotTipMove(e);
     });
-    legs.addEventListener('mouseleave', function () { aitm._tipRow = null; rotTipHide(); });
+    // the rotation window stays open while the mouse is in it (a long 2-week rotation scrolls there)
+    legs.addEventListener('mouseleave', function (e) {
+      var t = document.getElementById('rot-hover-tip');
+      if (t && e.relatedTarget && t.contains(e.relatedTarget)) return;
+      aitm._tipRow = null; rotTipHide();
+    });
   }
   var aps = document.getElementById('aitm-aps');
   if (aps && !aps._b) {

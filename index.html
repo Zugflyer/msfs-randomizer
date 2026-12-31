@@ -11387,16 +11387,49 @@ function rotTipEl(){
   }
   return t;
 }
-function rotTipHide(){ const t=document.getElementById('rot-hover-tip'); if(t) t.style.display='none'; }
+function rotTipHide(){ const t=document.getElementById('rot-hover-tip'); if(t){ t.style.display='none'; t._placed=false; } }
 function rotTipMove(e){
   const t=document.getElementById('rot-hover-tip'); if(!t || t.style.display==='none') return;
+  // a scrollable window (opt.interactive) stays where it opened, so the mouse can go into it
+  if (t._interactive && t._placed) return;
   const w=t.offsetWidth, h=t.offsetHeight, vw=window.innerWidth, vh=window.innerHeight;
   let x=e.clientX+16, y=e.clientY+18;
   if (x+w > vw-8) x = Math.max(8, e.clientX-w-16);
   if (y+h > vh-8) y = Math.max(8, e.clientY-h-14);
-  t.style.left=x+'px'; t.style.top=y+'px';
+  t.style.left=x+'px'; t.style.top=y+'px'; t._placed=true;
 }
-function rotTipShow(e, html, opt){ const t=rotTipEl(); t.style.maxWidth=(opt&&opt.maxWidth)||'440px'; t.style.padding=(opt&&opt.pad)||'10px 14px'; t.innerHTML=html; t.style.display='block'; rotTipMove(e); }
+// opt.interactive: a window taller than the screen gets the screen's height and scrolls — move the
+// mouse sideways into it, then scroll with the wheel or hold the mouse button and drag up / down
+function rotTipShow(e, html, opt){
+  const t=rotTipEl(), inter=!!(opt&&opt.interactive);
+  t.style.maxWidth=(opt&&opt.maxWidth)||'440px'; t.style.padding=(opt&&opt.pad)||'10px 14px';
+  t._interactive=inter; t._placed=false;
+  t.style.pointerEvents=inter?'auto':'none';
+  t.style.maxHeight=inter?(window.innerHeight-16)+'px':'';
+  t.style.overflowY=inter?'auto':'';
+  t.style.cursor='';
+  t.innerHTML=html; t.style.display='block'; t.scrollTop=0;
+  if (inter && t.scrollHeight > t.clientHeight + 2) {
+    t.style.cursor='grab';
+    t.insertAdjacentHTML('afterbegin', '<div style="position:sticky;top:-14px;margin:-14px -18px 8px;padding:5px 18px;background:var(--surf2);border-bottom:1px solid var(--bdr2);font-size:11px;color:#d29922;z-index:1;">↕ Long rotation — move the mouse into this window, then scroll or hold the mouse button and drag up / down</div>');
+    rotTipGrab(t);
+  }
+  rotTipMove(e);
+}
+// hold the mouse button in a scrollable info window and drag up / down to scroll it
+function rotTipGrab(t){
+  if (t._grab) return; t._grab=true;
+  let y0=0, s0=0, pid=null;
+  t.addEventListener('pointerdown', ev=>{
+    if (!t._interactive || ev.button!==0 || t.scrollHeight<=t.clientHeight+2) return;
+    ev.preventDefault(); y0=ev.clientY; s0=t.scrollTop; pid=ev.pointerId;
+    try{ t.setPointerCapture(pid); }catch(x){}
+    t.style.cursor='grabbing'; document.body.style.userSelect='none';
+  });
+  t.addEventListener('pointermove', ev=>{ if (pid===null || ev.pointerId!==pid) return; t.scrollTop = s0 - (ev.clientY - y0); });
+  const end=ev=>{ if (pid===null || ev.pointerId!==pid) return; try{ t.releasePointerCapture(pid); }catch(x){} pid=null; t.style.cursor='grab'; document.body.style.userSelect=''; };
+  t.addEventListener('pointerup', end); t.addEventListener('pointercancel', end);
+}
 // Weekday of a moment on the planner timeline (minutes from Sunday 00:00 of week 1): "Sun", in a
 // 2-week cycle "Sun¹" / "Sun²".
 function rotWd(m){ const N=ROT_NDAYS*1440; const d=Math.floor((((m%N)+N)%N)/1440); return ROT_DAYS[d%7].slice(0,3)+(ROT_WEEKS>1?(d<7?'¹':'²'):''); }
@@ -13828,7 +13861,7 @@ window.addEventListener('focus', () => {
   if (v === 'rotations' || (a && a.style.display !== 'none')) aiwsCheck('focus');
 });
 </script>
-<script src="aitm.js?v=20261225a"></script>
+<script src="aitm.js?v=20261231a"></script>
 <script src="mobile.js"></script>
 </body>
 </html>
