@@ -107,10 +107,10 @@ var AITM_CODEC = (function () {
       for (var i = 0; i < rest.length; i += 6) {
         var g = rest.slice(i, i + 6);
         if (g.length < 6) { errors.push('Line ' + (ln + 1) + ': incomplete leg'); break; }
-        var dep = parseStamp(g[0], P), arr = g[1] === '' ? null : parseStamp(g[1], P);
+        var dep = parseStamp(g[0], P), tng = /^TNG/i.test(g[1]), at = g[1].replace(/^TNG\s*/i, ''), arr = at === '' ? null : parseStamp(at, P); // "TNG2/17:41" = touch-and-goes until then
         if (dep == null) { errors.push('Line ' + (ln + 1) + ': bad time ' + g[0]); }
         plan.legs.push({ dep: dep, arr: arr, alt: parseInt(g[2], 10) || 0, fr: (g[3] || 'F').toUpperCase() === 'R' ? 'R' : 'F',
-                         fnum: g[4].replace(/\D/g, ''), to: g[5].toUpperCase(), tng: false });
+                         fnum: g[4].replace(/\D/g, ''), to: g[5].toUpperCase(), tng: tng });
       }
       plans.push(plan);
     });
@@ -120,7 +120,7 @@ var AITM_CODEC = (function () {
     var P = periodOf(p.period)[1];
     var out = ['AC#' + p.ac, p.reg, (p.pct || 1) + '%', periodName(p.period), p.rules || 'IFR'];
     p.legs.forEach(function (l) {
-      out.push(fmtStamp(l.dep, P), l.arr == null ? '' : fmtStamp(l.arr, P), String(l.alt), l.fr || 'F',
+      out.push(fmtStamp(l.dep, P), l.arr == null ? '' : (l.tng ? 'TNG' : '') + fmtStamp(l.arr, P), String(l.alt), l.fr || 'F',
                String(l.fnum || '0').padStart(4, '0'), l.to);
     });
     return out.join(',');
@@ -1570,7 +1570,7 @@ function aitmPlanHtml(p, i) {
   var parts = [];
   p.legs.forEach(function (l, j) {
     var from = p.legs[(j - 1 + n) % n].to;
-    parts.push(aitmStamp(l.dep, P, from) + ',' + aitmStamp(l.arr, P, l.to) + ',' + l.alt + ',' + l.fr + ',' + aitmEsc(l.fnum) + ',<b style="color:#fff;font-weight:600;">' + aitmEsc(l.to) + '</b>');
+    parts.push(aitmStamp(l.dep, P, from) + ',' + (l.tng ? 'TNG' : '') + aitmStamp(l.arr, P, l.to) + ',' + l.alt + ',' + l.fr + ',' + aitmEsc(l.fnum) + ',<b style="color:#fff;font-weight:600;">' + aitmEsc(l.to) + '</b>');
   });
   var sel = aitm.sel.indexOf(i) >= 0;
   return '<div class="aitm-pl' + (sel ? ' sel' : '') + '" data-i="' + i + '">'
@@ -1614,7 +1614,7 @@ function aitmLegsTip(i) {
     var from = p.legs[(j - 1 + n) % n].to;
     var blk = l.arr == null ? null : ((l.arr - l.dep) % P + P) % P;
     var dD = dayName(l.dep, from), aD = l.arr == null ? '' : dayName(l.arr, l.to);
-    var dT = aitmStamp(l.dep, P, from).replace(/^\d+\//, ''), aT = l.arr == null ? '' : aitmStamp(l.arr, P, l.to).replace(/^\d+\//, '');
+    var dT = aitmStamp(l.dep, P, from).replace(/^\d+\//, ''), aT = l.arr == null ? '' : (l.tng ? 'TNG ' : '') + aitmStamp(l.arr, P, l.to).replace(/^\d+\//, '');
     var newDay = j > 0 && dD && dD !== prevDay; prevDay = dD;
     var line = newDay ? 'border-top:1px solid rgba(255,255,255,.14);' : (j > 0 ? 'border-top:1px solid rgba(255,255,255,.04);' : '');
     return '<tr style="' + line + '">'
@@ -2851,7 +2851,7 @@ function aitmCheckData(d) {
     var n = p.legs.length;
     if (!n) { E(who + ': no legs.', pi); return; }
     var inst = a ? aitmInstalled(a.title) : null, spd = (inst && inst.speed) || (a && a.speed) || 0;
-    var P = AITM_CODEC.periodOf(p.period)[1], T = 0, gaps = [];
+    var P = AITM_CODEC.periodOf(p.period)[1], T = 0, gaps = [], loc = [];
     var at = function (m) { m = ((m % P) + P) % P; return (P >= 10080 ? DN[Math.floor(m / 1440) % 7] + ' ' : '') + hm(m); };
     p.legs.forEach(function (l, j) {
       var from = p.legs[(j - 1 + n) % n].to, nx = p.legs[(j + 1) % n], L = ' leg ' + (j + 1) + ' ' + from + '→' + l.to;
@@ -2859,7 +2859,8 @@ function aitmCheckData(d) {
       if (l.arr == null) E(who + L + ': no arrival time.', pi);
       if (parseInt(l.fnum, 10) > 16383) E(who + L + ': flight number ' + l.fnum + ' is too high (max. 16383).', pi);
       if (l.alt > 1023) E(who + L + ': altitude ' + l.alt + ' is too high.', pi);
-      if (n > 1 && from === l.to) E(who + L + ': departs from the airport it flies to — the flight before did not land somewhere else.', pi);
+      // circuits: touch-and-goes (TNG) at the own airport and the full-stop landing after them are normal
+      if (n > 1 && from === l.to && !l.tng && !p.legs[(j - 1 + n) % n].tng) loc.push(j + 1);
       if (l.dep == null || l.arr == null) return;
       var blk = ((l.arr - l.dep) % P + P) % P;
       if (blk === 0) E(who + L + ': no flight time (departs and lands at ' + at(l.dep) + ').', pi);
@@ -2871,9 +2872,10 @@ function aitmCheckData(d) {
       T += blk;
       if (nx.dep != null) {
         var gap = ((nx.dep - l.arr) % P + P) % P; T += gap; gaps.push({ j: j, gap: gap });
-        if (n > 1 && gap < 10) W(who + ': only ' + gap + ' min on the ground at ' + l.to + ' (leg ' + (j + 1) + ' → ' + ((j + 1) % n + 1) + ').', pi);
+        if (n > 1 && gap < 10 && !l.tng) W(who + ': only ' + gap + ' min on the ground at ' + l.to + ' (leg ' + (j + 1) + ' → ' + ((j + 1) % n + 1) + ').', pi);
       }
     });
+    if (loc.length) W(who + ': leg' + (loc.length > 1 ? 's ' : ' ') + loc.join(', ') + ' — departs and lands at the same airport without TNG. Correct for a local flight; otherwise a leg is missing before it.', pi);
     // one cycle of the legs must take exactly one period; more means a departure before the previous landing
     if (gaps.length === n && T > P) {
       var g = gaps.slice().sort(function (x, y) { return y.gap - x.gap; })[0], k = (g.j + 1) % n;
