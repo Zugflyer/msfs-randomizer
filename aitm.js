@@ -1575,7 +1575,7 @@ function aitmPlanHtml(p, i) {
   var sel = aitm.sel.indexOf(i) >= 0;
   return '<div class="aitm-pl' + (sel ? ' sel' : '') + '" data-i="' + i + '">'
     + '<span class="aitm-tn" title="' + aitmEsc(tn) + '">' + aitmEsc(tn || '?') + '</span>'
-    + '<span class="aitm-3d aitm-pl3d" title="Show ' + aitmEsc(a ? a.title : 'this aircraft') + ' in the 3D viewer (Rotation map\\Viewer, opened by Rotation Map on this PC)">3D</span> '
+    + '<span class="aitm-3d aitm-pl3d" title="Show ' + aitmEsc(a ? a.title : 'this aircraft') + ' in 3D (Rotation Map has to run on this computer)">3D</span> '
     + (sel ? '<span class="aitm-pldel" title="Delete this flight plan' + (aitm.sel.length > 1 ? ' (and the other selected ones)' : '') + ' — or press Del">🗑</span> ' : '')
     + (function () {
         var miss = a && aitm.fleet.length && !aitmInstalled(a.title);
@@ -1764,7 +1764,7 @@ function aitmRenderFleet() {
       + (acOf[e.i] ? '<span class="aitm-hint" title="Best fit for AC#' + acOf[e.i] + '">→' + acOf[e.i] + '</span>' : '<span class="aitm-hint"></span>')
       + '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' + (used ? 'color:#3fb950;' : '') + '">' + aitmEsc(e.title) + '</span>'
       + '<span style="font-size:10px;color:var(--txt3);white-space:nowrap;">' + aitmEsc(e.sig || '') + (e.speed ? ' ' + e.speed : '') + '</span>'
-      + '<span class="aitm-3d" title="Show this livery in the 3D viewer (Rotation map\\Viewer, opened by Rotation Map on this PC)">3D</span></div>';
+      + '<span class="aitm-3d" title="Show this livery in 3D (Rotation Map has to run on this computer)">3D</span></div>';
   }).join('') + (hidden ? '<div style="padding:8px 12px;color:#f0b400;font-size:12px;">' + hidden + ' more under <a href="#" style="color:#58a6ff;" onclick="aitmSetFleetSrc(\'all\');return false;">All</a> — the ' + (aitm.fleetSrc === 'aig' ? 'AIG' : 'Own') + ' switch hides them.</div>'
     : shown.length ? '' : '<div style="padding:12px;color:var(--txt3);font-size:12px;">Nothing matches “' + aitmEsc(q) + '”.</div>');
   if (st) st.title = hits.length > shown.length ? 'Only the first ' + shown.length + ' are listed — type more to narrow the search' : '';
@@ -2772,15 +2772,14 @@ function aitmAskDeletePlans(idxs) {
   var r = aitmDeletePlans(idxs);
   aitmToast(r.plans.length + ' flight plan' + (r.plans.length === 1 ? '' : 's') + ' deleted' + (r.ac.length ? ' · aircraft removed: ' + r.ac.map(function (a) { return a.title; }).join(', ') : '') + '.');
 }
-// 3D view: always the viewer in the folder "Rotation map\Viewer" (Viewer.exe, AI Companion's viewer).
-// The page cannot start a program, so it asks Rotation Map on this PC: #model=<title> makes Rotation Map
-// start Viewer\Viewer.exe next to RotationMap.exe with the title's model, textures and aircraft.cfg.
+// 3D view: Rotation Map's own 3D view (its web/viewer.js, since Rotation Map 4.20.2 on every computer; before,
+// the PCs started AI Companion's Viewer.exe). #model=<title> opens it in the Rotation Map tab.
 function aitmViewer3D(title, label) {
   title = String(title || '').trim();
   if (!title) { aitmToast('No aircraft to show.', true); return; }
   if (aitm.fleet.length && !aitmInstalled(title)) { aitmToast('“' + title + '” is not installed — nothing to show.', true); return; }
   var w = window.open(AITM_RM_URL + '?from=msfs-manager&t=' + Date.now() + '#model=' + encodeURIComponent(title) + (label ? '&label=' + encodeURIComponent(label) : ''), 'rotationmap');
-  if (w) { try { w.focus(); } catch (e) {} aitmToast('Opening “' + title + '” in the 3D viewer (Rotation map\\Viewer) — Rotation Map has to run on this PC.'); }
+  if (w) { try { w.focus(); } catch (e) {} aitmToast('Opening “' + title + '” in Rotation Map’s 3D view — Rotation Map has to run on this computer.'); }
   else aitmToast('The browser blocked the new tab — allow pop-ups for this page.', true);
 }
 function aitmPlan3D(i) {
